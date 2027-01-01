@@ -2,33 +2,34 @@
 
 **Guilherme Molina Nilson** · Digital Systems II · Federal University of Santa Maria (UFSM), Brazil
 
-I designed a dedicated processor that searches a sorted array in external memory. I built the circuit in **Logisim** and described it in **VHDL** using both structural and behavioral models.
+I designed a processor that finds a key in a sorted array stored in external memory. I built the circuit in [Logisim](Logisim/ExponentialSearch.circ) and described it in VHDL at two levels. The [structural model](Estrutural/ExponentialSearch.vhd) connects a controller to a datapath. The [behavioral model](Comportamental/ExponentialSearch.vhd) describes the same sequence of operations in a clocked process.
 
-The design reuses one datapath for both phases of the search. The controller first doubles the probe index to locate an interval, then narrows that interval by binary search.
+[Run in ModelSim](#run-in-modelsim) · [Open in Logisim](#open-in-logisim) · [Instruções em português](LEIA-ME.txt)
 
-> **Documentation preview**  
-> This repository currently contains the design notes and verification plan. The source files, Logisim circuit and simulation results are still pending.
+## Why does the processor read index 4 twice?
 
-## A search by hand
+The first search in the [testbench](ExponentialSearch_tb.vhd) looks for **3** in this array, starting at address 0.
 
-Consider the key **14** in the sorted array `[2, 5, 9, 14, 19, 27]`. Each row shows one search decision using zero-based indices. A decision can span several clock cycles.
+```text
+[-16, -2, -1, 1, 2, 3, 4, 5, 6, 7, 171]
+```
 
-| Phase | Index | Value | Decision |
-| --- | ---: | ---: | --- |
-| Exponential | 1 | 5 | Double the index to 2. |
-| Exponential | 2 | 9 | Double the index to 4. |
-| Exponential | 4 | 19 | Switch to binary search between indices 2 and 4. |
-| Binary | 3 | 14 | Match at index 3. |
+| Phase | Indices read | Values read | Decision |
+| --- | --- | --- | --- |
+| Exponential | `1, 2, 4, 8` | `-2, -1, 2, 6` | The value at index 8 exceeds the key. Switch to binary search in the inclusive interval [4, 8]. |
+| Binary | `6` | `4` | Keep indices 4 and 5. |
+| Binary | `4` | `2` | Only index 5 remains. |
+| Binary | `5` | `3` | Return `pos = 5`. |
 
-The same probes also explain a miss. For a key of **13**, the search reaches index 3 and reads 14. Since 13 falls between the adjacent values 9 and 14, no candidate remains.
+The controller keeps the previous probe as the lower bound. When the interval shrinks to [4, 5], rounding the midpoint down selects index 4 again. That extra read is visible in the address trace.
 
-## Hardware architecture
+## Architecture
 
 ```mermaid
 flowchart LR
     accTitle: Exponential search control and datapath
     accDescr: The controller selects register updates and memory reads. The datapath reports comparison flags, calculates addresses and receives array values from external memory.
-    C("Control unit<br/>15 states") -->|Commands| D("Datapath<br/>Registers and ALU")
+    C("15-state controller") -->|Commands| D("Datapath and ALU")
     D -->|Comparison flags| C
     D -->|Address| M[("External RAM")]
     M -->|Data| D
@@ -38,55 +39,47 @@ flowchart LR
     style M fill:#382F1C,stroke:#E9B960,color:#FFF6DB,stroke-width:2px
 ```
 
-The **control unit** uses 15 states (`S0` through `S14`). It selects operands, enables register writes and decides when to read memory. The **datapath** stores the base address, array length and key. It also tracks the exponential index `i`, the binary search bounds `left` and `right`, the midpoint `mid` and the result `pos`.
+The [controller](Estrutural/ControlPath.vhd) sequences 15 states. The [datapath](Estrutural/DataPath.vhd) uses eight registers, a shared arithmetic unit and a separate address adder. Both search phases share the same memory port.
 
-### One memory interface for both phases
-
-The behavioral VHDL model selects the read index according to the current state. It enables external memory only in the two read states.
-
-| State | Operation | Selected index | Output |
-| --- | --- | --- | --- |
-| `S5` | Exponential probe | Low eight bits of `i` | `ce = 1` |
-| `S11` | Binary probe | `mid` | `ce = 1` |
-| `S14` | Completion | — | `done = 1` |
-
-During a read, the circuit adds the selected index to `startAddr`. With a base address of 32, a match at index 3 means reading address **35**. Keeping the index and the address distinct is an important test of the datapath.
-
-### VHDL interface
-
-| Port | Direction | Width | Purpose |
-| --- | --- | ---: | --- |
-| `clk`, `rst` | In | 1 bit each | Clock and reset |
-| `data_av` | In | 1 bit | Indicates that an input value is available |
-| `data` | In | 9 bits | Shared input for the base address, length and key |
-| `address` | Out | 9 bits | External memory address |
-| `data_in` | In | 9 bits | Value read from memory |
-| `ce`, `wr` | Out | 1 bit each | Memory control. The behavioral model holds `wr` low. |
-| `pos` | Out | 8 bits | Search result |
-| `done` | Out | 1 bit | Signals completion |
-
-## Verification plan
-
-These are proposed checks for the Logisim circuit and both VHDL models. The expected indices below use zero-based array offsets. Before running the tests, confirm the input timing and the encoding of a miss on `pos` against the original design. The `done` signal indicates completion for both outcomes.
-
-Use the six-element array above at base address 32. Valid read addresses run from 32 through 37.
-
-| Key | Expected outcome | Check |
-| ---: | --- | --- |
-| 14 | Match at index 3 | Switch from exponential to binary search. |
-| 13 | Absent | Finish without reporting a match between adjacent values. |
-| 2 | Match at index 0 | Include the first element. |
-| 27 | Match at index 5 | Keep reads in range when the next doubled index would be 8. |
-| 30 | Absent | Terminate beyond the largest value without reading past the array. |
-
-For each case, record `address` when `ce` is high and sample `pos` when `done` is high. Compare the results across the three implementations. Repeat with base address 0 to check that moving the array changes the read addresses while preserving the result index.
-
-## Planned repository layout
-
-| Path | Contents |
+| States | Operation |
 | --- | --- |
-| `vhdl/structural/` | Top-level wiring, controller, datapath and shared types |
-| `vhdl/behavioral/` | Behavioral model of the processor |
-| `logisim/` | Circuit and subcircuits |
-| `tests/` | Testbench, memory fixtures and expected results |
-| `docs/` | Simulation instructions, diagrams and annotated waveforms |
+| `S0–S2` | Capture the base address, length and key on successive rising edges with `data_av = 1`. |
+| `S3–S6` | Initialize the result to `0xFF` and double the probe index while the value is below the key and the index is in range. |
+| `S7–S8` | Set the lower bound to half the probe index and clamp the upper bound to the last valid index. |
+| `S9–S13` | Compute the midpoint, compare the key and narrow the interval. |
+| `S14` | Assert `done` for one cycle and return to `S0`. |
+
+The 9-bit input bus `data` carries one parameter at a time. The processor asserts `ce` for reads in `S5` and `S11`, places the base address plus the selected index on `address` and reads the value on `data_in`. It holds `wr` low. Sample `pos` when `done` is high. A hit returns a zero-based index and a miss returns `0xFF`.
+
+## Run in ModelSim
+
+Open the repository root in ModelSim and enter this command in the Transcript window.
+
+```tcl
+do executar.do
+```
+
+The [compile script](compilar.do) builds the VHDL-2008 models in separate libraries because both entities are named `ExponentialSearch`. The [run script](executar.do) starts the shared testbench and opens the [waveform layout](wave.do).
+
+| Key | Expected `pos` | Case |
+| ---: | ---: | --- |
+| 3 | `0x05` | Match inside the array |
+| 8 | `0xFF` | Missing value between 7 and 171 |
+| 171 | `0x0A` | Match at the last index |
+
+The testbench drives both processors with a 10 ns clock and identical inputs. Each processor has its own 32 × 12-bit RAM initialized from [the same image](Memoria/image.txt). The assertions compare control signals, positions and active reads, reject writes and out-of-range reads, and check the one-cycle completion pulse. Each search has a 100-cycle timeout.
+
+The expected final message is `TODOS OS 3 TESTES PASSARAM NAS DUAS ARCHITECTURES`.
+
+## Open in Logisim
+
+1. Open [ExponentialSearch.circ](Logisim/ExponentialSearch.circ) in Logisim 2.7.1 and select `Main`.
+2. Load [search.hex](Logisim/search.hex) into the RAM. It contains the low nine bits of each word from the VHDL memory image.
+3. Pulse `rst` high and then release it. With `data_av` high, present the base address `0`, length `11` and one key from the table on three successive rising clock edges.
+4. Lower `data_av`, advance the clock and read `pos` when `done` goes high.
+
+## Data representation
+
+The processor reads signed 9-bit values. For example, the last word of the test array is `0xAAB` in the 12-bit RAM. Its low nine bits are `0x0AB`, or **171**. The ALU uses the sign of a 9-bit subtraction for ordering, so comparisons can overflow if the difference falls outside −256 to 255. The 8-bit result reserves index 255 for a miss.
+
+The [memory model](Memoria/Memory.vhd) and its [conversion package](Memoria/Util_pkg.vhd) come from the BubbleSort exercise used in the course.

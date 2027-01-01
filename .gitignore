@@ -1,0 +1,14 @@
+# ModelSim local libraries and simulation output
+/work/
+/estrutural_lib/
+/comportamental_lib/
+/modelsim.ini
+/transcript
+*.wlf
+*.mpf
+*.cr.mti
+*.wlft
+*.vstf
+
+# Logisim backups
+*.circ.bak
